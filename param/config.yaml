@@ -1,0 +1,28 @@
+robot_planner_controller_node:
+  ros__parameters:
+    controller:
+      look_ahead_dist: 0.6
+      xy_goal_tolerance: 0.15
+      yaw_goal_tolerance: 0.2   # rad
+      slow_down_distance: 0.6
+      min_linear_speed: 0.03
+      max_linear_speed: 0.20
+      gain: 0.9
+      collision_margin: 0.20
+      yaw_align_threshold: 0.2
+      k_yaw: 0.5
+      base_ld: 0.40
+      min_ld: 0.3
+      max_ld: 0.8
+      k_v: 1.8
+      k_c: 0.1
+      obstacle_scan_angle_left: 1.047
+      obstacle_scan_angle_right: 1.047
+      max_horizon_error: 0.09
+    planner:
+      robot_radius: 0.22
+      safety_margin: 0.05
+      sampling_distance: 0.1
+      inflation_radius: 0.7
+      k: 10.0
+    
