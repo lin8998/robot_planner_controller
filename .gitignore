@@ -2,3 +2,6 @@ build/
 install/
 log/
 .vscode/
+build_cov_all/
+install_cov_all/
+coverage_report/

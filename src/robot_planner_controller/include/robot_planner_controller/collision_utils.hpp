@@ -10,6 +10,9 @@
 namespace robot_planner_controller
 {
 
+/**
+ * @brief 碰撞检查结果，包含是否安全、提示信息和最近静态障碍距离。
+ */
 struct CollisionCheckResult
 {
   bool is_safe{false};
@@ -17,9 +20,15 @@ struct CollisionCheckResult
   double static_obstacle_distance{0.0};
 };
 
+/**
+ * @brief 计算每个栅格到最近静态障碍物的距离地图。
+ */
 std::vector<double> compute_distance_map_to_obstacle(
   const nav_msgs::msg::OccupancyGrid & map);
 
+/**
+ * @brief 根据机器人半径和安全距离生成膨胀代价地图。
+ */
 nav_msgs::msg::OccupancyGrid compute_inflated_map(
   const nav_msgs::msg::OccupancyGrid & map,
   double robot_radius,
@@ -27,18 +36,17 @@ nav_msgs::msg::OccupancyGrid compute_inflated_map(
   double inflation_radius,
   double cost_gain);
 
+/**
+ * @brief 检查机器人当前位置是否满足静态障碍安全距离。
+ */
 CollisionCheckResult check_collision(
   const nav_msgs::msg::OccupancyGrid & inflated_map,
   const std::vector<double> & static_distance_map,
   double robot_x,
   double robot_y,
-  double collision_margin,
-  double min_obstacle_dist);
-
-double min_scan_distance_in_sector(
-  const sensor_msgs::msg::LaserScan & scan,
-  double left_angle,
-  double right_angle);
+  double static_collision_margin,
+  double dynamic_collision_margin,
+  double min_dynamic_obstacle_dist);
 
 }  // namespace robot_planner_controller
 

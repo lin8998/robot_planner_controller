@@ -1,28 +1,41 @@
 robot_planner_controller_node:
   ros__parameters:
     controller:
-      look_ahead_dist: 0.6
+      base_ld: 0.45
+      min_ld: 0.3
+      max_ld: 0.8
       xy_goal_tolerance: 0.15
-      yaw_goal_tolerance: 0.2   # rad
       slow_down_distance: 0.6
       min_linear_speed: 0.03
       max_linear_speed: 0.20
       gain: 0.9
-      collision_margin: 0.20
-      yaw_align_threshold: 0.2
+      static_collision_margin: 0.27
+      static_stop_margin: 0.25
+      static_stop_forward_angle: 0.785  # 硬停车只检查机器人前方扇形区域(rad)
+      dynamic_collision_margin: 0.60
+      dynamic_path_clearance: 0.30   # 动态障碍到路径的最小横向安全距离
+      dynamic_detect_range: 1.20     # 只检查机器人前方多少米路径/障碍
+      dynamic_static_localization_tolerance: 0.15  # 静态地图与机器人定位允许的匹配误差
+      dynamic_static_laser_tolerance: 0.02  # 激光雷达测距允许的匹配误差
+      dynamic_static_filter_margin: 0.05  # 静动态障碍分类的额外匹配余量
+      dynamic_obstacle_timeout: 0.50 # scan超时后动态障碍检测结果失效
+      dynamic_tf_timeout: 0.50 # 动态TF超过该时间未更新就停止运动
+      odom_timeout: 0.10 # odom超过该时间未更新就停止运动
+      scan_timeout: 0.50 # scan超过该时间未更新就停止运动
+      path_relocalize_distance: 0.30 # 最近路径点局部匹配失败超过该距离时，允许全局重定位
+      yaw_align_threshold: 0.785 # 45deg
       k_yaw: 0.5
-      base_ld: 0.40
-      min_ld: 0.3
-      max_ld: 0.8
       k_v: 1.8
       k_c: 0.1
-      obstacle_scan_angle_left: 1.047
+      obstacle_scan_angle_left: -1.047
       obstacle_scan_angle_right: 1.047
-      max_horizon_error: 0.09
+      max_horizon_error: 0.05
+      max_dynamic_scan_dist: 2.0
+      min_dynamic_scan_dist: 0.0
     planner:
-      robot_radius: 0.22
-      safety_margin: 0.05
+      robot_radius: 0.25
+      safety_margin: 0.02
+      inflation_radius: 0.5
       sampling_distance: 0.1
-      inflation_radius: 0.7
       k: 10.0
     

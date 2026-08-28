@@ -20,8 +20,8 @@ find_package(std_msgs REQUIRED)
 find_package(sensor_msgs REQUIRED)
 
 # Create executable
-add_executable(robot_planner_controller_node 
-  src/main.cpp 
+add_executable(robot_planner_controller_node
+  src/main.cpp
   src/controller_node.cpp
   src/a_star_planner.cpp
   src/path_tracking_utils.cpp
@@ -31,7 +31,16 @@ target_include_directories(robot_planner_controller_node PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
 
-ament_target_dependencies(robot_planner_controller_node rclcpp nav_msgs geometry_msgs tf2 tf2_ros tf2_geometry_msgs visualization_msgs std_msgs sensor_msgs)
+ament_target_dependencies(robot_planner_controller_node
+  rclcpp
+  nav_msgs
+  geometry_msgs
+  tf2
+  tf2_ros
+  tf2_geometry_msgs
+  visualization_msgs
+  std_msgs
+  sensor_msgs)
 
 target_link_libraries(robot_planner_controller_node
   yaml-cpp)
@@ -52,6 +61,88 @@ if(BUILD_TESTING)
   # a copyright and license is added to all source files
   set(ament_cmake_cpplint_FOUND TRUE)
   ament_lint_auto_find_test_dependencies()
+
+  find_package(ament_cmake_gtest REQUIRED)
+  ament_add_gtest(test_path_tracking_utils
+    test/test_path_tracking_utils.cpp
+    src/path_tracking_utils.cpp
+  )
+  target_include_directories(test_path_tracking_utils PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:include>)
+  ament_target_dependencies(test_path_tracking_utils
+    geometry_msgs
+  )
+
+  ament_add_gtest(test_a_star_planner
+    test/test_a_star_planner.cpp
+    src/a_star_planner.cpp
+  )
+
+  target_include_directories(test_a_star_planner PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:include>)
+
+  ament_target_dependencies(test_a_star_planner
+    nav_msgs
+    geometry_msgs
+  )
+
+  ament_add_gtest(test_pure_pursuit_controller
+    test/test_pure_pursuit_controller.cpp
+    src/pure_pursuit_controller.cpp
+  )
+
+  target_include_directories(test_pure_pursuit_controller PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:include>)
+
+  ament_target_dependencies(test_pure_pursuit_controller
+    geometry_msgs
+  )
+
+  ament_add_gtest(test_collision_utils
+    test/test_collision_utils.cpp
+    src/collision_utils.cpp
+  )
+
+  target_include_directories(test_collision_utils PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:include>)
+
+  ament_target_dependencies(test_collision_utils
+    nav_msgs
+    sensor_msgs
+  )
+
+  ament_add_gtest(test_controller_node
+    test/test_controller_node.cpp
+    src/controller_node.cpp
+    src/a_star_planner.cpp
+    src/path_tracking_utils.cpp
+    src/collision_utils.cpp
+    src/pure_pursuit_controller.cpp
+  )
+
+  target_include_directories(test_controller_node PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:include>)
+
+  ament_target_dependencies(test_controller_node
+    rclcpp
+    nav_msgs
+    geometry_msgs
+    tf2
+    tf2_ros
+    tf2_geometry_msgs
+    visualization_msgs
+    std_msgs
+    sensor_msgs
+  )
+
+  target_link_libraries(test_controller_node
+    yaml-cpp)
+
 endif()
 
 ament_package()
