@@ -1,0 +1,20 @@
+<library path="costmap_2d_plugins">
+  <class
+    name="costmap_2d::StaticLayer"
+    type="costmap_2d::StaticLayer"
+    base_class_type="costmap_2d::Layer">
+    <description>Loads the static OccupancyGrid into the layered costmap.</description>
+  </class>
+  <class
+    name="costmap_2d::ObstacleLayer"
+    type="costmap_2d::ObstacleLayer"
+    base_class_type="costmap_2d::Layer">
+    <description>Marks and clears obstacles using LaserScan observations.</description>
+  </class>
+  <class
+    name="costmap_2d::InflationLayer"
+    type="costmap_2d::InflationLayer"
+    base_class_type="costmap_2d::Layer">
+    <description>Inflates lethal obstacles using the existing exponential cost rule.</description>
+  </class>
+</library>

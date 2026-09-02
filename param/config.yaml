@@ -15,9 +15,7 @@ robot_planner_controller_node:
       dynamic_collision_margin: 0.60
       dynamic_path_clearance: 0.30   # 动态障碍到路径的最小横向安全距离
       dynamic_detect_range: 1.20     # 只检查机器人前方多少米路径/障碍
-      dynamic_static_localization_tolerance: 0.15  # 静态地图与机器人定位允许的匹配误差
-      dynamic_static_laser_tolerance: 0.02  # 激光雷达测距允许的匹配误差
-      dynamic_static_filter_margin: 0.05  # 静动态障碍分类的额外匹配余量
+      dynamic_static_filter_margin: 0.05  # 距离静态地图障碍物很近的激光点不作为动态障碍
       dynamic_obstacle_timeout: 0.50 # scan超时后动态障碍检测结果失效
       dynamic_tf_timeout: 0.50 # 动态TF超过该时间未更新就停止运动
       odom_timeout: 0.10 # odom超过该时间未更新就停止运动

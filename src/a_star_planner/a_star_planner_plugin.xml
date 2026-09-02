@@ -1,0 +1,8 @@
+<library path="a_star_planner">
+  <class
+    name="a_star_planner::AStarPlanner"
+    type="a_star_planner::AStarPlanner"
+    base_class_type="planner::GlobalPlanner">
+    <description>Eight-connected A* planner using the global costmap.</description>
+  </class>
+</library>

@@ -1,0 +1,8 @@
+<library path="regulated_pure_pursuit_controller">
+  <class
+    name="regulated_pure_pursuit_controller::RegulatedPurePursuitController"
+    type="regulated_pure_pursuit_controller::RegulatedPurePursuitController"
+    base_class_type="controller::Controller">
+    <description>Regulated Pure Pursuit controller using the local costmap.</description>
+  </class>
+</library>

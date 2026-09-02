@@ -1,0 +1,26 @@
+<library path="state_plugins">
+  <class
+    name="state_machine::IdleState"
+    type="state_machine::IdleState"
+    base_class_type="state_machine::State">
+    <description>Idle navigation state.</description>
+  </class>
+  <class
+    name="state_machine::PlanningState"
+    type="state_machine::PlanningState"
+    base_class_type="state_machine::State">
+    <description>Requests a path from PlannerServer.</description>
+  </class>
+  <class
+    name="state_machine::FollowPathState"
+    type="state_machine::FollowPathState"
+    base_class_type="state_machine::State">
+    <description>Sends a path to ControllerServer and forwards feedback.</description>
+  </class>
+  <class
+    name="state_machine::LocalizationRecoveryState"
+    type="state_machine::LocalizationRecoveryState"
+    base_class_type="state_machine::State">
+    <description>Performs a guarded short reverse motion to recover localization.</description>
+  </class>
+</library>

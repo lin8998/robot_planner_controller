@@ -5,3 +5,5 @@ log/
 build_cov_all/
 install_cov_all/
 coverage_report/
+__pycache__/
+*.py[cod]

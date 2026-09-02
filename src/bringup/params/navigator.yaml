@@ -1,0 +1,208 @@
+/**:
+  ros__parameters:
+    use_sim_time: true
+
+planner_server:
+  ros__parameters:
+    planner_plugins: [GridBased]
+    expected_planner_frequency: 1.0
+    costmap_update_timeout: 2.0
+
+    GridBased:
+      plugin: a_star_planner::AStarPlanner
+      sampling_distance: 0.1
+      allow_unknown: false
+      line_of_sight_cost_threshold: 205
+
+global_costmap:
+  ros__parameters:
+    global_frame: map
+    robot_base_frame: base_footprint
+    rolling_window: false
+    track_unknown_space: true
+    width: 10.0
+    height: 10.0
+    resolution: 0.05
+    origin_x: 0.0
+    origin_y: 0.0
+    update_frequency: 1.0
+    publish_frequency: 1.0
+    transform_tolerance: 0.5
+    plugins: [static_layer, obstacle_layer, inflation_layer]
+    costmap_topic: /global_costmap
+    occupancy_grid_topic: /global_costmap_grid
+
+    static_layer:
+      plugin: costmap_2d::StaticLayer
+      enabled: true
+      map_topic: /map
+      lethal_threshold: 65
+      track_unknown_space: true
+
+    obstacle_layer:
+      plugin: costmap_2d::ObstacleLayer
+      enabled: true
+      scan_topic: /scan
+      localization_status_topic: /navigator/localization_error
+      filter_queue_size: 10
+      obstacle_min_range: 0.0
+      obstacle_max_range: 3.0
+      raytrace_min_range: 0.0
+      raytrace_max_range: 3.0
+      observation_timeout: 0.5
+      transform_tolerance: 0.1
+
+    inflation_layer:
+      plugin: costmap_2d::InflationLayer
+      enabled: true
+      robot_radius: 0.24
+      safety_margin: 0.02
+      inflation_radius: 0.5
+      cost_scaling_factor: 10.0
+      inflate_unknown: true
+
+controller_server:
+  ros__parameters:
+    controller_plugins: [FollowPath]
+    controller_frequency: 20.0
+    costmap_update_timeout: 1.0
+    odom_topic: /odom
+    collision_failure_topic: /controller_server/collision_failure
+    odom_wait_timeout: 1.0
+    odom_timeout: 0.3
+    odom_stale_abort_timeout: 1.0
+    xy_goal_tolerance: 0.15
+    yaw_goal_tolerance: 0.25
+
+    FollowPath:
+      plugin: regulated_pure_pursuit_controller::RegulatedPurePursuitController
+      base_lookahead: 0.45
+      min_lookahead: 0.3
+      max_lookahead: 0.8
+      velocity_gain: 1.8
+      curvature_lookahead_gain: 0.1
+      curvature_preview_distance: 0.5
+      lateral_error_lookahead_gain: 2.5
+      path_relocalize_distance: 0.3
+      slow_down_distance: 0.6
+      min_linear_speed: 0.03
+      max_linear_speed: 0.4
+      curvature_speed_gain: 0.9
+      lateral_error_slowdown_start: 0.02
+      lateral_error_slowdown_end: 0.08
+      max_angular_speed: 0.5
+      rotate_max_angular_speed: 0.3
+      yaw_align_threshold: 0.7853981633974483
+      yaw_align_exit_threshold: 0.17453292519943295
+      yaw_gain: 0.5
+      # 终点朝向对齐锁存后的安全退出距离，避免定位小漂移造成状态抖动。
+      goal_heading_escape_distance: 0.30
+      max_allowed_time_to_collision_up_to_carrot: 1.0
+      footprint_padding: 0.02
+      collision_check_enabled: true
+
+local_costmap:
+  ros__parameters:
+    global_frame: odom
+    robot_base_frame: base_footprint
+    rolling_window: true
+    track_unknown_space: false
+    width: 3.0
+    height: 3.0
+    resolution: 0.05
+    origin_x: -1.5
+    origin_y: -1.5
+    update_frequency: 5.0
+    publish_frequency: 2.0
+    transform_tolerance: 0.5
+    plugins: [obstacle_layer, inflation_layer]
+    costmap_topic: /local_costmap
+    occupancy_grid_topic: /local_costmap_grid
+
+    obstacle_layer:
+      plugin: costmap_2d::ObstacleLayer
+      enabled: true
+      scan_topic: /scan
+      filter_queue_size: 10
+      obstacle_min_range: 0.0
+      obstacle_max_range: 3.0
+      raytrace_min_range: 0.0
+      raytrace_max_range: 3.0
+      observation_timeout: 0.5
+      transform_tolerance: 0.1
+
+    inflation_layer:
+      plugin: costmap_2d::InflationLayer
+      enabled: true
+      robot_radius: 0.24
+      safety_margin: 0.02
+      inflation_radius: 0.5
+      cost_scaling_factor: 10.0
+      inflate_unknown: false
+
+navigator:
+  ros__parameters:
+    tick_frequency: 20.0
+    transform_tolerance: 0.5
+    global_frame: map
+    robot_base_frame: base_footprint
+    planner_id: GridBased
+    controller_id: FollowPath
+    goal_checker_id: ""
+    state_plugins: [Idle, Planning, FollowPath, LocalizationRecovery]
+    idle_state_id: Idle
+    planning_state_id: Planning
+    follow_path_state_id: FollowPath
+    recovery_state_id: LocalizationRecovery
+    max_recovery_attempts: 3
+
+    Idle:
+      plugin: state_machine::IdleState
+
+    Planning:
+      plugin: state_machine::PlanningState
+      action_name: compute_path_to_pose
+      server_timeout: 1.0
+
+    FollowPath:
+      plugin: state_machine::FollowPathState
+      action_name: follow_path
+      server_timeout: 1.0
+      collision_topic: /controller_server/collision_failure
+      odom_topic: /odom
+      turn_rate_threshold: 0.08
+      turn_window: 2.0
+      tf_position_jump_threshold: 0.06
+      tf_yaw_jump_threshold: 0.05235987755982989
+      map_frame: map
+      odom_frame: odom
+      base_frame: base_footprint
+      map_topic: /map
+      scan_topic: /scan
+      bad_match_ratio: 0.75
+      good_match_ratio: 0.75
+      bad_confirmation_scans: 1
+      good_confirmation_scans: 2
+      min_recovery_history_distance: 0.05
+      match_search_radius: 0.10
+      min_scan_endpoints: 20
+      scan_stride: 3
+
+    LocalizationRecovery:
+      plugin: state_machine::LocalizationRecoveryState
+      cmd_vel_topic: /cmd_vel
+      odom_topic: /odom
+      scan_topic: /scan
+      localization_status_topic: /navigator/localization_error
+      motion_speed: 0.05
+      retreat_distance: 0.30
+      round_trips: 2
+      obstacle_stop_distance: 0.30
+      scan_sector_half_angle: 0.35
+      # /scan 角度坐标中机器人正后方的方向；默认假设雷达与 base 对齐。
+      rear_angle_center: 3.141592653589793
+      scan_timeout: 0.3
+      recovery_timeout: 40.0
+      waypoint_tolerance: 0.04
+      heading_gain: 1.5
+      max_angular_speed: 0.30
