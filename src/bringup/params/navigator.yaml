@@ -43,7 +43,6 @@ global_costmap:
       plugin: costmap_2d::ObstacleLayer
       enabled: true
       scan_topic: /scan
-      localization_status_topic: /navigator/localization_error
       filter_queue_size: 10
       obstacle_min_range: 0.0
       obstacle_max_range: 3.0
@@ -97,6 +96,8 @@ controller_server:
       yaw_gain: 0.5
       # 终点朝向对齐锁存后的安全退出距离，避免定位小漂移造成状态抖动。
       goal_heading_escape_distance: 0.30
+      path_collision_check_distance: 0.6
+      path_collision_sample_step: 0.05
       max_allowed_time_to_collision_up_to_carrot: 1.0
       footprint_padding: 0.02
       collision_check_enabled: true
@@ -149,12 +150,12 @@ navigator:
     planner_id: GridBased
     controller_id: FollowPath
     goal_checker_id: ""
-    state_plugins: [Idle, Planning, FollowPath, LocalizationRecovery]
+    state_plugins: [Idle, Planning, FollowPath, ObstacleWaiting]
     idle_state_id: Idle
     planning_state_id: Planning
     follow_path_state_id: FollowPath
-    recovery_state_id: LocalizationRecovery
-    max_recovery_attempts: 3
+    obstacle_waiting_state_id: ObstacleWaiting
+    max_obstacle_replans: 3
 
     Idle:
       plugin: state_machine::IdleState
@@ -169,40 +170,10 @@ navigator:
       action_name: follow_path
       server_timeout: 1.0
       collision_topic: /controller_server/collision_failure
-      odom_topic: /odom
-      turn_rate_threshold: 0.08
-      turn_window: 2.0
-      tf_position_jump_threshold: 0.06
-      tf_yaw_jump_threshold: 0.05235987755982989
-      map_frame: map
-      odom_frame: odom
-      base_frame: base_footprint
-      map_topic: /map
-      scan_topic: /scan
-      bad_match_ratio: 0.75
-      good_match_ratio: 0.75
-      bad_confirmation_scans: 1
-      good_confirmation_scans: 2
-      min_recovery_history_distance: 0.05
-      match_search_radius: 0.10
-      min_scan_endpoints: 20
-      scan_stride: 3
 
-    LocalizationRecovery:
-      plugin: state_machine::LocalizationRecoveryState
+    ObstacleWaiting:
+      plugin: state_machine::ObstacleWaitingState
       cmd_vel_topic: /cmd_vel
-      odom_topic: /odom
-      scan_topic: /scan
-      localization_status_topic: /navigator/localization_error
-      motion_speed: 0.05
-      retreat_distance: 0.30
-      round_trips: 2
-      obstacle_stop_distance: 0.30
-      scan_sector_half_angle: 0.35
-      # /scan 角度坐标中机器人正后方的方向；默认假设雷达与 base 对齐。
-      rear_angle_center: 3.141592653589793
-      scan_timeout: 0.3
-      recovery_timeout: 40.0
-      waypoint_tolerance: 0.04
-      heading_gain: 1.5
-      max_angular_speed: 0.30
+      retry_interval: 0.5
+      replan_timeout: 10.0
+      clear_confirmation_time: 1.0

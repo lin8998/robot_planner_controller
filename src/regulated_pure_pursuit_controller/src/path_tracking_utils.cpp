@@ -4,6 +4,8 @@
 #include <cmath>
 #include <limits>
 
+#include "tf2/utils.h"
+
 namespace regulated_pure_pursuit_controller
 {
 
@@ -256,30 +258,61 @@ double compute_adaptive_look_ahead_distance(
     max_ld);
 }
 
-int find_look_ahead_point_index(
+bool find_look_ahead_point(
   const std::vector<geometry_msgs::msg::PoseStamped> & poses,
   int nearest_index,
-  double look_ahead_dist)
+  double look_ahead_dist,
+  geometry_msgs::msg::PoseStamped & look_ahead_pose,
+  int & upper_index)
 {
   if (poses.empty()) {
-    return 0;
+    return false;
   }
 
   const int path_size = static_cast<int>(poses.size());
   const int bounded_nearest = std::clamp(nearest_index, 0, path_size - 1);
-  if (bounded_nearest >= path_size - 1) {
-    return path_size - 1;
+  const double target_distance = std::max(0.0, look_ahead_dist);
+  if (bounded_nearest >= path_size - 1 || target_distance <= 1e-9) {
+    look_ahead_pose = poses[bounded_nearest];
+    upper_index = bounded_nearest;
+    return true;
   }
 
   double distance = 0.0;
   for (int i = bounded_nearest; i < path_size - 1; ++i) {
-    distance += point_distance(
+    const double segment_length = point_distance(
       poses[i].pose.position, poses[i + 1].pose.position);
-    if (distance > look_ahead_dist) {
-      return i + 1;
+    if (segment_length <= 1e-9) {
+      continue;
     }
+    if (distance + segment_length >= target_distance) {
+      const double ratio = std::clamp(
+        (target_distance - distance) / segment_length, 0.0, 1.0);
+      look_ahead_pose = poses[i];
+      look_ahead_pose.pose.position.x += ratio *
+        (poses[i + 1].pose.position.x - poses[i].pose.position.x);
+      look_ahead_pose.pose.position.y += ratio *
+        (poses[i + 1].pose.position.y - poses[i].pose.position.y);
+      look_ahead_pose.pose.position.z += ratio *
+        (poses[i + 1].pose.position.z - poses[i].pose.position.z);
+
+      const double start_yaw = tf2::getYaw(poses[i].pose.orientation);
+      const double end_yaw = tf2::getYaw(poses[i + 1].pose.orientation);
+      const double yaw_delta = std::atan2(
+        std::sin(end_yaw - start_yaw), std::cos(end_yaw - start_yaw));
+      const double interpolated_yaw = start_yaw + ratio * yaw_delta;
+      look_ahead_pose.pose.orientation.x = 0.0;
+      look_ahead_pose.pose.orientation.y = 0.0;
+      look_ahead_pose.pose.orientation.z = std::sin(0.5 * interpolated_yaw);
+      look_ahead_pose.pose.orientation.w = std::cos(0.5 * interpolated_yaw);
+      upper_index = i + 1;
+      return true;
+    }
+    distance += segment_length;
   }
-  return path_size - 1;
+  look_ahead_pose = poses.back();
+  upper_index = path_size - 1;
+  return true;
 }
 
 }  // namespace regulated_pure_pursuit_controller

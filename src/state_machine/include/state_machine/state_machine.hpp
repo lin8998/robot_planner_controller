@@ -61,10 +61,10 @@ private:
   std::string idle_state_id_{"Idle"};
   std::string planning_state_id_{"Planning"};
   std::string follow_path_state_id_{"FollowPath"};
-  std::string recovery_state_id_{"LocalizationRecovery"};
+  std::string obstacle_waiting_state_id_{"ObstacleWaiting"};
 
-  int max_recovery_attempts_{3};
-  int recovery_attempts_{0};
+  int max_obstacle_replans_{3};
+  int obstacle_replans_{0};
 
   bool initialized_{false};
   bool running_{false};

@@ -37,15 +37,15 @@ void StateMachine::configure(const rclcpp::Node::WeakPtr & parent)
 
   state_ids_ = node->declare_parameter<std::vector<std::string>>(
     "state_plugins", std::vector<std::string>{
-      "Idle", "Planning", "FollowPath", "LocalizationRecovery"});
+      "Idle", "Planning", "FollowPath", "ObstacleWaiting"});
   idle_state_id_ = node->declare_parameter<std::string>("idle_state_id", "Idle");
   planning_state_id_ = node->declare_parameter<std::string>("planning_state_id", "Planning");
   follow_path_state_id_ = node->declare_parameter<std::string>(
     "follow_path_state_id", "FollowPath");
-  recovery_state_id_ = node->declare_parameter<std::string>(
-    "recovery_state_id", "LocalizationRecovery");
-  max_recovery_attempts_ = static_cast<int>(std::max<int64_t>(
-    0, node->declare_parameter<int64_t>("max_recovery_attempts", 3)));
+  obstacle_waiting_state_id_ = node->declare_parameter<std::string>(
+    "obstacle_waiting_state_id", "ObstacleWaiting");
+  max_obstacle_replans_ = static_cast<int>(std::max<int64_t>(
+    0, node->declare_parameter<int64_t>("max_obstacle_replans", 3)));
 
   loadStatePlugins();
   blackboard_ = std::make_shared<Blackboard>();
@@ -70,9 +70,9 @@ bool StateMachine::start(
   blackboard_->set(keys::GoalCheckerId, goal_checker_id);
   blackboard_->set(keys::DistanceRemaining, 0.0F);
   blackboard_->set(keys::CurrentSpeed, 0.0F);
-  blackboard_->set(keys::RecoveryRequested, false);
-  blackboard_->set(keys::OdomHistory, nav_msgs::msg::Path{});
-  recovery_attempts_ = 0;
+  blackboard_->set(keys::ObstacleBlocked, false);
+  blackboard_->set(keys::ReplanRequested, false);
+  obstacle_replans_ = 0;
 
   try {
     running_ = true;
@@ -119,11 +119,10 @@ TaskStatus StateMachine::tick()
   }
   if (result == StateResult::FAILED) {
     if (current_state_id_ == follow_path_state_id_) {
-      bool recovery_requested = false;
-      (void)blackboard_->get(keys::RecoveryRequested, recovery_requested);
-      if (recovery_requested && recovery_attempts_ < max_recovery_attempts_) {
-        ++recovery_attempts_;
-        transitionTo(recovery_state_id_);
+      bool obstacle_blocked = false;
+      (void)blackboard_->get(keys::ObstacleBlocked, obstacle_blocked);
+      if (obstacle_blocked) {
+        transitionTo(obstacle_waiting_state_id_);
         return TaskStatus::RUNNING;
       }
     }
@@ -137,9 +136,26 @@ TaskStatus StateMachine::tick()
   if (current_state_id_ == follow_path_state_id_) {
     return finish(TaskStatus::SUCCEEDED);
   }
-  if (current_state_id_ == recovery_state_id_) {
-    blackboard_->set(keys::RecoveryRequested, false);
-    transitionTo(follow_path_state_id_);
+  if (current_state_id_ == obstacle_waiting_state_id_) {
+    bool replan_requested = false;
+    (void)blackboard_->get(keys::ReplanRequested, replan_requested);
+    blackboard_->set(keys::ObstacleBlocked, false);
+    blackboard_->set(keys::ReplanRequested, false);
+    if (replan_requested) {
+      if (obstacle_replans_ >= max_obstacle_replans_) {
+        const auto node = node_.lock();
+        if (node) {
+          RCLCPP_ERROR(
+            node->get_logger(), "持续阻挡后的重规划次数已达到上限: %d",
+            max_obstacle_replans_);
+        }
+        return finish(TaskStatus::FAILED);
+      }
+      ++obstacle_replans_;
+      transitionTo(planning_state_id_);
+    } else {
+      transitionTo(follow_path_state_id_);
+    }
     return TaskStatus::RUNNING;
   }
   return finish(TaskStatus::FAILED);
@@ -170,7 +186,7 @@ Feedback StateMachine::getFeedback() const
   }
   (void)blackboard_->get(keys::DistanceRemaining, feedback.distance_remaining);
   (void)blackboard_->get(keys::CurrentSpeed, feedback.current_speed);
-  feedback.number_of_recoveries = static_cast<uint16_t>(recovery_attempts_);
+  feedback.number_of_recoveries = static_cast<uint16_t>(obstacle_replans_);
   return feedback;
 }
 
@@ -193,8 +209,8 @@ void StateMachine::loadStatePlugins()
       default_type = "state_machine::PlanningState";
     } else if (state_id == "FollowPath") {
       default_type = "state_machine::FollowPathState";
-    } else if (state_id == "LocalizationRecovery") {
-      default_type = "state_machine::LocalizationRecoveryState";
+    } else if (state_id == "ObstacleWaiting") {
+      default_type = "state_machine::ObstacleWaitingState";
     }
 
     const std::string state_type =
@@ -219,7 +235,7 @@ void StateMachine::loadStatePlugins()
   if (states_.find(idle_state_id_) == states_.end() ||
     states_.find(planning_state_id_) == states_.end() ||
     states_.find(follow_path_state_id_) == states_.end() ||
-    states_.find(recovery_state_id_) == states_.end())
+    states_.find(obstacle_waiting_state_id_) == states_.end())
   {
     throw std::runtime_error("空闲、规划或跟踪状态插件配置不完整");
   }

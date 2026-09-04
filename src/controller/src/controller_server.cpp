@@ -173,6 +173,9 @@ void ControllerServer::followPath(
 
   auto result = std::make_shared<FollowPath::Result>();
   const auto goal = goal_handle->get_goal();
+  std_msgs::msg::Bool collision_failure;
+  collision_failure.data = false;
+  collision_failure_publisher_->publish(collision_failure);
 
   try {
     if (!waitForCostmap(goal_handle) || !waitForOdom(goal_handle)) {
@@ -276,7 +279,6 @@ void ControllerServer::followPath(
     goal_handle->abort(result);
   } catch (const CollisionAhead & ex) {
     publishZeroVelocity();
-    std_msgs::msg::Bool collision_failure;
     collision_failure.data = true;
     collision_failure_publisher_->publish(collision_failure);
     RCLCPP_ERROR(get_logger(), "路径跟踪失败: %s", ex.what());

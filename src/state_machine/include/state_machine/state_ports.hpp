@@ -34,9 +34,8 @@ inline constexpr PortKey<std::string> ControllerId{"controller_id"};
 inline constexpr PortKey<std::string> GoalCheckerId{"goal_checker_id"};
 inline constexpr PortKey<float> DistanceRemaining{"distance_remaining"};
 inline constexpr PortKey<float> CurrentSpeed{"current_speed"};
-inline constexpr PortKey<bool> RecoveryRequested{"recovery_requested"};
-inline constexpr PortKey<nav_msgs::msg::Path> OdomHistory{"odom_history"};
-
+inline constexpr PortKey<bool> ObstacleBlocked{"obstacle_blocked"};
+inline constexpr PortKey<bool> ReplanRequested{"replan_requested"};
 }  // namespace keys
 
 enum class PortDirection

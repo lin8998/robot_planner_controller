@@ -15,11 +15,7 @@ find_package(nav_msgs REQUIRED)
 find_package(pluginlib REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(rclcpp_action REQUIRED)
-find_package(sensor_msgs REQUIRED)
 find_package(std_msgs REQUIRED)
-find_package(tf2 REQUIRED)
-find_package(tf2_geometry_msgs REQUIRED)
-find_package(tf2_ros REQUIRED)
 
 add_library(state_machine_core SHARED
   src/state_ports.cpp
@@ -37,8 +33,8 @@ ament_target_dependencies(state_machine_core
 add_library(state_plugins SHARED
   plugins/idle_state.cpp
   plugins/planning_state.cpp
-  plugins/follow_path_state.cpp)
-target_sources(state_plugins PRIVATE plugins/localization_recovery_state.cpp)
+  plugins/follow_path_state.cpp
+  plugins/obstacle_waiting_state.cpp)
 target_include_directories(state_plugins PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
@@ -49,8 +45,8 @@ ament_target_dependencies(state_plugins
   nav_msgs
   pluginlib
   rclcpp
-  rclcpp_action)
-ament_target_dependencies(state_plugins sensor_msgs std_msgs tf2 tf2_geometry_msgs tf2_ros)
+  rclcpp_action
+  std_msgs)
 target_link_libraries(state_plugins
   state_machine_core)
 
@@ -76,6 +72,4 @@ ament_export_dependencies(
   pluginlib
   rclcpp
   rclcpp_action)
-ament_export_dependencies(sensor_msgs std_msgs tf2 tf2_geometry_msgs tf2_ros)
-
 ament_package()

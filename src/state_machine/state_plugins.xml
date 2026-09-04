@@ -18,9 +18,9 @@
     <description>Sends a path to ControllerServer and forwards feedback.</description>
   </class>
   <class
-    name="state_machine::LocalizationRecoveryState"
-    type="state_machine::LocalizationRecoveryState"
+    name="state_machine::ObstacleWaitingState"
+    type="state_machine::ObstacleWaitingState"
     base_class_type="state_machine::State">
-    <description>Performs a guarded short reverse motion to recover localization.</description>
+    <description>Stops, retries a blocked path, and requests replanning after a timeout.</description>
   </class>
 </library>

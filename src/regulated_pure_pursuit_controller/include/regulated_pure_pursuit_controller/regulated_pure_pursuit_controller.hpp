@@ -60,6 +60,7 @@ private:
     const geometry_msgs::msg::PoseStamped & pose,
     const geometry_msgs::msg::Twist & command,
     double carrot_distance) const;
+  bool isPathBlockedAhead(int nearest_index) const;
   bool isCollisionAtPose(
     double x,
     double y,
@@ -108,6 +109,8 @@ private:
   double goal_yaw_tolerance_{0.25};
   double goal_heading_escape_distance_{0.30};
   double yaw_gain_{0.5};
+  double path_collision_check_distance_{0.6};
+  double path_collision_sample_step_{0.05};
   double max_allowed_time_to_collision_up_to_carrot_{1.0};
   double footprint_padding_{0.02};
   bool collision_check_enabled_{true};

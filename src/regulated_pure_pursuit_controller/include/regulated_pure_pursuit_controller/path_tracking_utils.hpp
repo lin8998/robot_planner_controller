@@ -51,10 +51,12 @@ double compute_adaptive_look_ahead_distance(
   double lateral_error,
   double lateral_error_gain);
 
-int find_look_ahead_point_index(
+bool find_look_ahead_point(
   const std::vector<geometry_msgs::msg::PoseStamped> & poses,
   int nearest_index,
-  double look_ahead_dist);
+  double look_ahead_dist,
+  geometry_msgs::msg::PoseStamped & look_ahead_pose,
+  int & upper_index);
 
 }  // namespace regulated_pure_pursuit_controller
 

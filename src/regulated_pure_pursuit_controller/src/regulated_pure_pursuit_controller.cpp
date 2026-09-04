@@ -152,6 +152,10 @@ void RegulatedPurePursuitController::configure(
   goal_heading_escape_distance_ = node->declare_parameter<double>(
     name_ + ".goal_heading_escape_distance", 0.30);
   yaw_gain_ = node->declare_parameter<double>(name_ + ".yaw_gain", 0.5);
+  path_collision_check_distance_ = node->declare_parameter<double>(
+    name_ + ".path_collision_check_distance", 0.6);
+  path_collision_sample_step_ = node->declare_parameter<double>(
+    name_ + ".path_collision_sample_step", 0.05);
   max_allowed_time_to_collision_up_to_carrot_ = node->declare_parameter<double>(
     name_ + ".max_allowed_time_to_collision_up_to_carrot", 1.0);
   footprint_padding_ = node->declare_parameter<double>(
@@ -188,6 +192,8 @@ void RegulatedPurePursuitController::configure(
   goal_heading_escape_distance_ = std::max(
     goal_dist_tolerance_, goal_heading_escape_distance_);
   yaw_gain_ = std::max(0.0, yaw_gain_);
+  path_collision_check_distance_ = std::max(0.0, path_collision_check_distance_);
+  path_collision_sample_step_ = std::max(1e-3, path_collision_sample_step_);
   max_allowed_time_to_collision_up_to_carrot_ = std::max(
     0.0, max_allowed_time_to_collision_up_to_carrot_);
   footprint_padding_ = std::max(0.0, footprint_padding_);
@@ -200,8 +206,10 @@ void RegulatedPurePursuitController::configure(
 
   RCLCPP_INFO(
     node->get_logger(),
-    "%s 已配置: max_linear=%.3f, lookahead=%.3f, collision_time=%.3f",
+    "%s 已配置: max_linear=%.3f, lookahead=%.3f, path_collision_distance=%.3f, "
+    "collision_time=%.3f",
     name_.c_str(), max_linear_speed_, base_lookahead_,
+    path_collision_check_distance_,
     max_allowed_time_to_collision_up_to_carrot_);
 }
 
@@ -291,25 +299,30 @@ RegulatedPurePursuitController::computeVelocityCommands(
     curvature_preview_distance_,
     lateral_error,
     lateral_error_lookahead_gain_);
-  const int lookahead_index = find_look_ahead_point_index(
-    plan_.poses, nearest_index, lookahead_distance);
+  geometry_msgs::msg::PoseStamped lookahead_pose;
+  int lookahead_index = nearest_index;
+  if (!find_look_ahead_point(
+      plan_.poses, nearest_index, lookahead_distance,
+      lookahead_pose, lookahead_index))
+  {
+    throw controller::InvalidPath("无法计算路径前视点");
+  }
   const double preview_max_curvature = compute_max_path_curvature(
     curvatures_, nearest_index, lookahead_index);
   std::ostringstream debug_text;
   debug_text << std::fixed << std::setprecision(2)
-             << "e_y=" << lateral_error << "m"
-             << "\nLd=" << lookahead_distance << "m";
+             << "e_y=" << lateral_error << "m";
   debug_text_ = debug_text.str();
 
   geometry_msgs::msg::PoseStamped lookahead_in_base;
   if (!transformPose(
-      plan_.poses[lookahead_index],
+      lookahead_pose,
       costmap_ros_->getBaseFrameID(),
       lookahead_in_base))
   {
     throw controller::ControllerTFError("无法把前视点转换到机器人坐标系");
   }
-  publishLookaheadPoint(plan_.poses[lookahead_index]);
+  publishLookaheadPoint(lookahead_pose);
 
   geometry_msgs::msg::PoseStamped goal_in_base;
   if (!transformPose(
@@ -364,10 +377,13 @@ RegulatedPurePursuitController::computeVelocityCommands(
   const double carrot_distance = std::hypot(
     lookahead_in_base.pose.position.x,
     lookahead_in_base.pose.position.y);
-  if (collision_check_enabled_ &&
-    isCollisionImminent(pose, command, carrot_distance))
-  {
-    throw controller::CollisionAhead("预测轨迹在 local_costmap 中发生碰撞");
+  if (collision_check_enabled_) {
+    if (isPathBlockedAhead(nearest_index)) {
+      throw controller::CollisionAhead("前方路径在 local_costmap 中被阻挡");
+    }
+    if (isCollisionImminent(pose, command, carrot_distance)) {
+      throw controller::CollisionAhead("预测轨迹在 local_costmap 中发生碰撞");
+    }
   }
 
   geometry_msgs::msg::TwistStamped stamped_command;
@@ -615,6 +631,94 @@ bool RegulatedPurePursuitController::isCollisionImminent(
     if (isCollisionAtPose(x, y, yaw, footprint_cost)) {
       log_collision("未来轨迹", time, x, y, yaw, footprint_cost);
       return true;
+    }
+  }
+  return false;
+}
+
+bool RegulatedPurePursuitController::isPathBlockedAhead(int nearest_index) const
+{
+  if (path_collision_check_distance_ <= 0.0 || plan_.poses.size() < 2) {
+    return false;
+  }
+
+  const int path_size = static_cast<int>(plan_.poses.size());
+  const int start_index = std::clamp(nearest_index, 0, path_size - 1);
+  double checked_distance = 0.0;
+  for (int index = start_index; index + 1 < path_size; ++index) {
+    const auto & start = plan_.poses[index];
+    const auto & end = plan_.poses[index + 1];
+    const double dx = end.pose.position.x - start.pose.position.x;
+    const double dy = end.pose.position.y - start.pose.position.y;
+    const double segment_length = std::hypot(dx, dy);
+    if (segment_length <= 1e-6) {
+      continue;
+    }
+
+    const double remaining_distance = path_collision_check_distance_ - checked_distance;
+    const double distance_on_segment = std::min(segment_length, remaining_distance);
+    const int sample_count = std::max(
+      1, static_cast<int>(std::ceil(distance_on_segment / path_collision_sample_step_)));
+    for (int sample_index = 1; sample_index <= sample_count; ++sample_index) {
+      const double sample_distance = std::min(
+        sample_index * path_collision_sample_step_, distance_on_segment);
+      const double fraction = sample_distance / segment_length;
+      geometry_msgs::msg::PoseStamped sample = start;
+      sample.pose.position.x += fraction * dx;
+      sample.pose.position.y += fraction * dy;
+
+      geometry_msgs::msg::PoseStamped sample_in_costmap;
+      if (!transformPose(sample, costmap_ros_->getGlobalFrameID(), sample_in_costmap)) {
+        return true;
+      }
+
+      const double yaw = tf2::getYaw(sample_in_costmap.pose.orientation);
+      double footprint_cost = 0.0;
+      if (isCollisionAtPose(
+          sample_in_costmap.pose.position.x,
+          sample_in_costmap.pose.position.y,
+          yaw,
+          footprint_cost))
+      {
+        const auto node = node_.lock();
+        if (node) {
+          unsigned int map_x = 0;
+          unsigned int map_y = 0;
+          const double path_distance = checked_distance + sample_distance;
+          if (costmap_->worldToMap(
+              sample_in_costmap.pose.position.x,
+              sample_in_costmap.pose.position.y,
+              map_x,
+              map_y))
+          {
+            RCLCPP_ERROR(
+              node->get_logger(),
+              "预测碰撞[前方路径]: path_distance=%.3fm, world=(%.3f, %.3f), "
+              "grid=(%u, %u), yaw=%.3frad, center_cost=%u, footprint_cost=%.0f",
+              path_distance,
+              sample_in_costmap.pose.position.x,
+              sample_in_costmap.pose.position.y,
+              map_x, map_y, yaw,
+              static_cast<unsigned int>(costmap_->getCost(map_x, map_y)),
+              footprint_cost);
+          } else {
+            RCLCPP_ERROR(
+              node->get_logger(),
+              "预测碰撞[前方路径]: path_distance=%.3fm, world=(%.3f, %.3f), "
+              "超出 local_costmap, yaw=%.3frad, footprint_cost=%.0f",
+              path_distance,
+              sample_in_costmap.pose.position.x,
+              sample_in_costmap.pose.position.y,
+              yaw, footprint_cost);
+          }
+        }
+        return true;
+      }
+    }
+
+    checked_distance += segment_length;
+    if (checked_distance >= path_collision_check_distance_ - 1e-9) {
+      break;
     }
   }
   return false;
