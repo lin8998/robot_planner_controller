@@ -10,6 +10,7 @@
 #include "costmap_2d/costmap_2d_ros.hpp"
 #include "costmap_2d/footprint_collision_checker.hpp"
 #include "geometry_msgs/msg/pose_stamped.hpp"
+#include "geometry_msgs/msg/transform_stamped.hpp"
 #include "geometry_msgs/msg/twist.hpp"
 #include "geometry_msgs/msg/twist_stamped.hpp"
 #include "nav_msgs/msg/path.hpp"
@@ -19,6 +20,8 @@
 
 namespace regulated_pure_pursuit_controller
 {
+
+struct PathProjection;
 
 /**
  * @brief Regulated Pure Pursuit controller plugin.
@@ -46,9 +49,27 @@ public:
   void setSpeedLimit(double speed_limit, bool percentage) override;
 
 private:
-  bool transformPose(
+  struct TransformSnapshot
+  {
+    rclcpp::Time stamp{0, 0, RCL_ROS_TIME};
+    geometry_msgs::msg::PoseStamped robot_in_plan;
+    geometry_msgs::msg::PoseStamped robot_in_costmap;
+    geometry_msgs::msg::TransformStamped plan_to_costmap;
+    geometry_msgs::msg::TransformStamped costmap_to_plan;
+    geometry_msgs::msg::TransformStamped costmap_to_base;
+  };
+
+  bool captureTransformSnapshot(
+    const geometry_msgs::msg::PoseStamped & robot_pose,
+    TransformSnapshot & snapshot) const;
+  void captureCostmapSnapshot();
+  bool transformPoseUsingSnapshot(
     const geometry_msgs::msg::PoseStamped & input,
-    const std::string & target_frame,
+    const geometry_msgs::msg::TransformStamped & transform,
+    geometry_msgs::msg::PoseStamped & output) const;
+  bool transformPlanPoseToBase(
+    const geometry_msgs::msg::PoseStamped & input,
+    const TransformSnapshot & snapshot,
     geometry_msgs::msg::PoseStamped & output) const;
   bool shouldRotateToGoalHeading(
     const geometry_msgs::msg::PoseStamped & goal_in_base);
@@ -60,7 +81,9 @@ private:
     const geometry_msgs::msg::PoseStamped & pose,
     const geometry_msgs::msg::Twist & command,
     double carrot_distance) const;
-  bool isPathBlockedAhead(int nearest_index) const;
+  bool isPathBlockedAhead(
+    const PathProjection & projection,
+    const geometry_msgs::msg::TransformStamped & plan_to_costmap) const;
   bool isCollisionAtPose(
     double x,
     double y,
@@ -72,6 +95,7 @@ private:
   std::shared_ptr<tf2_ros::Buffer> tf_buffer_;
   std::shared_ptr<costmap_2d::Costmap2DROS> costmap_ros_;
   costmap_2d::Costmap2D * costmap_{nullptr};
+  costmap_2d::Costmap2D costmap_snapshot_;
   mutable costmap_2d::FootprintCollisionChecker<costmap_2d::Costmap2D *>
     collision_checker_;
   costmap_2d::Footprint footprint_;
@@ -82,7 +106,7 @@ private:
   nav_msgs::msg::Path plan_;
   std::vector<double> curvatures_;
   std::string debug_text_;
-  int last_near_point_index_{0};
+  int last_projection_segment_index_{0};
   bool rotating_to_path_{false};
   bool rotating_to_goal_heading_{false};
 
@@ -112,7 +136,7 @@ private:
   double path_collision_check_distance_{0.6};
   double path_collision_sample_step_{0.05};
   double max_allowed_time_to_collision_up_to_carrot_{1.0};
-  double footprint_padding_{0.02};
+  double transform_tolerance_{0.5};
   bool collision_check_enabled_{true};
 };
 

@@ -18,8 +18,19 @@ global_costmap:
   ros__parameters:
     global_frame: map
     robot_base_frame: base_footprint
+    # 二维 A* 只检查中心栅格，全局采用覆盖车身的保守圆形模型。
+    # local 含 padding 的最远角点约 0.266 m；Nav2 将圆离散为 16 边形，
+    # radius=0.28 时内切半径约 0.275 m，仍覆盖整个 local 轮廓。
+    # 必须清空 footprint 才会使用 robot_radius；半径已含余量，不再 padding。
+    footprint: "[]"
+    robot_radius: 0.28
+    footprint_padding: 0.0
     rolling_window: false
     track_unknown_space: true
+    trinary_costmap: true
+    lethal_cost_threshold: 100
+    unknown_cost_value: 255
+    use_maximum: false
     width: 10.0
     height: 10.0
     resolution: 0.05
@@ -36,8 +47,9 @@ global_costmap:
       plugin: costmap_2d::StaticLayer
       enabled: true
       map_topic: /map
-      lethal_threshold: 65
-      track_unknown_space: true
+      map_subscribe_transient_local: true
+      subscribe_to_updates: true
+      first_map_only: false
 
     obstacle_layer:
       plugin: costmap_2d::ObstacleLayer
@@ -48,17 +60,27 @@ global_costmap:
       obstacle_max_range: 3.0
       raytrace_min_range: 0.0
       raytrace_max_range: 3.0
-      observation_timeout: 0.5
+      # 最长允许更新间隔，单位 s（不是 Hz）；0 表示不检查更新间隔。
+      expected_update_rate: 0.5
+      observation_persistence: 0.0
+      combination_method: 1
+      footprint_clearing_enabled: true
+      marking: true
+      clearing: true
+      inf_is_valid: true
+      min_obstacle_height: 0.0
+      max_obstacle_height: 2.0
       transform_tolerance: 0.1
 
     inflation_layer:
       plugin: costmap_2d::InflationLayer
       enabled: true
-      robot_radius: 0.24
-      safety_margin: 0.02
       inflation_radius: 0.5
+      # 恢复原膨胀参数；全局圆形模型下，cost=205 约对应距障碍 0.295 m。
       cost_scaling_factor: 10.0
-      inflate_unknown: true
+      # 与旧配置的未知边界膨胀意图对应；参数含义与 Nav2 一致。
+      inflate_unknown: false
+      inflate_around_unknown: true
 
 controller_server:
   ros__parameters:
@@ -81,7 +103,8 @@ controller_server:
       velocity_gain: 1.8
       curvature_lookahead_gain: 0.1
       curvature_preview_distance: 0.5
-      lateral_error_lookahead_gain: 2.5
+      # 横向偏差只用于限速，暂不直接缩短前视距离。
+      lateral_error_lookahead_gain: 0.0
       path_relocalize_distance: 0.3
       slow_down_distance: 0.6
       min_linear_speed: 0.03
@@ -99,13 +122,19 @@ controller_server:
       path_collision_check_distance: 0.6
       path_collision_sample_step: 0.05
       max_allowed_time_to_collision_up_to_carrot: 1.0
-      footprint_padding: 0.02
+      # 单个控制周期使用同一TF快照；仅当快照落后当前时间超过该值时拒绝控制。
+      transform_tolerance: 0.5
       collision_check_enabled: true
 
 local_costmap:
   ros__parameters:
     global_frame: odom
     robot_base_frame: base_footprint
+    # Nav2 格式；RPP 与 costmap 共用此轮廓，不再单独硬编码。
+    # 来源：Nav2 turtlebot3_waffle.urdf 的 collision 凸包，未含 padding，单位 m。
+    # local 保留真实车身轮廓，不使用 global 的保守圆形模型。
+    footprint: "[[-0.197, -0.133], [-0.033, -0.1531], [0.033, -0.1531], [0.069, -0.133], [0.073, -0.066], [0.073, 0.066], [0.069, 0.133], [0.033, 0.1531], [-0.033, 0.1531], [-0.197, 0.133]]"
+    footprint_padding: 0.02
     rolling_window: true
     track_unknown_space: false
     width: 3.0
@@ -129,17 +158,26 @@ local_costmap:
       obstacle_max_range: 3.0
       raytrace_min_range: 0.0
       raytrace_max_range: 3.0
-      observation_timeout: 0.5
+      # 最长允许更新间隔，单位 s（不是 Hz）；0 表示不检查更新间隔。
+      expected_update_rate: 0.5
+      observation_persistence: 0.0
+      combination_method: 1
+      footprint_clearing_enabled: true
+      marking: true
+      clearing: true
+      inf_is_valid: true
+      min_obstacle_height: 0.0
+      max_obstacle_height: 2.0
       transform_tolerance: 0.1
 
     inflation_layer:
       plugin: costmap_2d::InflationLayer
       enabled: true
-      robot_radius: 0.24
-      safety_margin: 0.02
       inflation_radius: 0.5
+      # 与 global_costmap 保持一致。
       cost_scaling_factor: 10.0
       inflate_unknown: false
+      inflate_around_unknown: false
 
 navigator:
   ros__parameters:

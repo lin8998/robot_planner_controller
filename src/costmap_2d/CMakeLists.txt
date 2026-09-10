@@ -11,6 +11,8 @@ find_package(laser_geometry REQUIRED)
 find_package(message_filters REQUIRED)
 find_package(nav_msgs REQUIRED)
 find_package(nav2_msgs REQUIRED)
+find_package(nav2_costmap_2d REQUIRED)
+find_package(map_msgs REQUIRED)
 find_package(pluginlib REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(sensor_msgs REQUIRED)
@@ -20,6 +22,7 @@ find_package(tf2_ros REQUIRED)
 
 add_library(costmap_2d_core SHARED
   src/costmap_2d.cpp
+  src/costmap_layer.cpp
   src/footprint_collision_checker.cpp
   src/layer.cpp
   src/layered_costmap.cpp
@@ -33,6 +36,8 @@ ament_target_dependencies(costmap_2d_core
   message_filters
   nav_msgs
   nav2_msgs
+  nav2_costmap_2d
+  map_msgs
   pluginlib
   rclcpp
   tf2
@@ -47,6 +52,8 @@ target_include_directories(costmap_2d_plugins PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
 ament_target_dependencies(costmap_2d_plugins
+  nav2_costmap_2d
+  map_msgs
   geometry_msgs
   laser_geometry
   message_filters
@@ -82,6 +89,8 @@ install(
   DESTINATION include)
 ament_export_targets(export_costmap_2d HAS_LIBRARY_TARGET)
 ament_export_dependencies(
+  nav2_costmap_2d
+  map_msgs
   geometry_msgs
   laser_geometry
   message_filters
@@ -93,5 +102,14 @@ ament_export_dependencies(
   tf2
   tf2_geometry_msgs
   tf2_ros)
+
+if(BUILD_TESTING)
+  find_package(ament_cmake_gtest REQUIRED)
+  ament_add_gtest(test_layered_costmap test/test_layered_costmap.cpp)
+  target_compile_definitions(test_layered_costmap PRIVATE
+    TEST_PARAMS_FILE="${CMAKE_CURRENT_SOURCE_DIR}/../bringup/params/navigator.yaml")
+  target_link_libraries(test_layered_costmap costmap_2d_core costmap_2d_plugins)
+  ament_target_dependencies(test_layered_costmap rclcpp sensor_msgs nav2_costmap_2d)
+endif()
 
 ament_package()

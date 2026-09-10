@@ -19,15 +19,15 @@ double point_distance(
   return std::hypot(b.x - a.x, b.y - a.y);
 }
 
-double robot_to_segment_distance(
+bool project_to_segment(
   const std::vector<geometry_msgs::msg::PoseStamped> & poses,
   double robot_x,
   double robot_y,
-  int start_index,
-  int end_index)
+  int segment_start_index,
+  PathProjection & result)
 {
-  const auto & start = poses[start_index].pose.position;
-  const auto & end = poses[end_index].pose.position;
+  const auto & start = poses[segment_start_index].pose.position;
+  const auto & end = poses[segment_start_index + 1].pose.position;
   const double segment_x = end.x - start.x;
   const double segment_y = end.y - start.y;
   const double robot_x_from_start = robot_x - start.x;
@@ -35,96 +35,128 @@ double robot_to_segment_distance(
   const double segment_length_squared =
     segment_x * segment_x + segment_y * segment_y;
   if (segment_length_squared < 1e-12) {
-    return std::hypot(robot_x_from_start, robot_y_from_start);
+    return false;
   }
 
-  const double projection = std::clamp(
+  const double fraction = std::clamp(
     (robot_x_from_start * segment_x + robot_y_from_start * segment_y) /
     segment_length_squared,
     0.0,
     1.0);
-  const double nearest_x = start.x + projection * segment_x;
-  const double nearest_y = start.y + projection * segment_y;
-  return std::hypot(robot_x - nearest_x, robot_y - nearest_y);
+  result.segment_start_index = segment_start_index;
+  result.fraction = fraction;
+  result.pose = interpolate_path_pose(
+    poses[segment_start_index], poses[segment_start_index + 1], fraction);
+  result.distance = std::hypot(
+    robot_x - result.pose.pose.position.x,
+    robot_y - result.pose.pose.position.y);
+  result.lateral_error =
+    (segment_x * robot_y_from_start - segment_y * robot_x_from_start) /
+    std::sqrt(segment_length_squared);
+  return true;
 }
 
 }  // namespace
 
-bool find_nearest_path_index_global(
-  const std::vector<geometry_msgs::msg::PoseStamped> & poses,
-  double robot_x,
-  double robot_y,
-  int & nearest_index)
+geometry_msgs::msg::PoseStamped interpolate_path_pose(
+  const geometry_msgs::msg::PoseStamped & start,
+  const geometry_msgs::msg::PoseStamped & end,
+  double fraction)
 {
-  if (poses.empty()) {
-    return false;
-  }
+  const double bounded_fraction = std::clamp(fraction, 0.0, 1.0);
+  geometry_msgs::msg::PoseStamped result = start;
+  result.pose.position.x += bounded_fraction *
+    (end.pose.position.x - start.pose.position.x);
+  result.pose.position.y += bounded_fraction *
+    (end.pose.position.y - start.pose.position.y);
+  result.pose.position.z += bounded_fraction *
+    (end.pose.position.z - start.pose.position.z);
 
-  const int path_size = static_cast<int>(poses.size());
-  double min_dist = std::numeric_limits<double>::infinity();
-  for (int i = 0; i < path_size; ++i) {
-    const auto & point = poses[i].pose.position;
-    const double distance = std::hypot(robot_x - point.x, robot_y - point.y);
-    if (distance < min_dist) {
-      min_dist = distance;
-      nearest_index = i;
-    }
-  }
-  return true;
+  const double start_yaw = tf2::getYaw(start.pose.orientation);
+  const double end_yaw = tf2::getYaw(end.pose.orientation);
+  const double yaw_delta = std::atan2(
+    std::sin(end_yaw - start_yaw), std::cos(end_yaw - start_yaw));
+  const double yaw = start_yaw + bounded_fraction * yaw_delta;
+  result.pose.orientation.x = 0.0;
+  result.pose.orientation.y = 0.0;
+  result.pose.orientation.z = std::sin(0.5 * yaw);
+  result.pose.orientation.w = std::cos(0.5 * yaw);
+  return result;
 }
 
-bool find_nearest_path_index(
+bool find_nearest_path_projection(
   const std::vector<geometry_msgs::msg::PoseStamped> & poses,
   double robot_x,
   double robot_y,
-  int last_index,
+  int last_segment_index,
   double search_length,
-  int & nearest_index,
+  PathProjection & projection,
   double relocalize_distance)
 {
   if (poses.empty()) {
     return false;
   }
+  if (poses.size() == 1) {
+    projection.segment_start_index = 0;
+    projection.fraction = 0.0;
+    projection.pose = poses.front();
+    projection.lateral_error = 0.0;
+    projection.distance = std::hypot(
+      robot_x - projection.pose.pose.position.x,
+      robot_y - projection.pose.pose.position.y);
+    return true;
+  }
 
   const int path_size = static_cast<int>(poses.size());
-  const int start_index = std::clamp(last_index, 0, path_size - 1);
+  const int segment_count = path_size - 1;
+  const int start_segment = std::clamp(last_segment_index, 0, segment_count - 1);
   const double bounded_search_length = std::max(0.0, search_length);
   const double bounded_relocalize_distance = std::max(0.0, relocalize_distance);
-  nearest_index = start_index;
-  double min_dist = std::numeric_limits<double>::infinity();
+  PathProjection local_projection;
+  local_projection.distance = std::numeric_limits<double>::infinity();
+  bool local_projection_valid = false;
   double accumulated_length = 0.0;
 
-  for (int i = start_index; i < path_size; ++i) {
-    if (i > start_index) {
-      accumulated_length += point_distance(
-        poses[i - 1].pose.position, poses[i].pose.position);
+  for (int segment = start_segment; segment < segment_count; ++segment) {
+    PathProjection candidate;
+    if (project_to_segment(poses, robot_x, robot_y, segment, candidate) &&
+      candidate.distance < local_projection.distance)
+    {
+      local_projection = candidate;
+      local_projection_valid = true;
     }
-    const auto & point = poses[i].pose.position;
-    const double distance = std::hypot(robot_x - point.x, robot_y - point.y);
-    if (distance < min_dist) {
-      min_dist = distance;
-      nearest_index = i;
-    }
-    if (accumulated_length > bounded_search_length) {
+    accumulated_length += point_distance(
+      poses[segment].pose.position, poses[segment + 1].pose.position);
+    if (accumulated_length >= bounded_search_length) {
       break;
     }
   }
+  if (!local_projection_valid) {
+    return false;
+  }
+  projection = local_projection;
 
-  if (bounded_relocalize_distance > 0.0 && min_dist > bounded_relocalize_distance) {
-    int global_nearest_index = nearest_index;
-    double global_min_dist = std::numeric_limits<double>::infinity();
-    for (int i = 0; i < path_size; ++i) {
-      const auto & point = poses[i].pose.position;
-      const double distance = std::hypot(robot_x - point.x, robot_y - point.y);
-      if (distance < global_min_dist) {
-        global_min_dist = distance;
-        global_nearest_index = i;
+  if (bounded_relocalize_distance > 0.0 &&
+    local_projection.distance > bounded_relocalize_distance)
+  {
+    PathProjection global_projection;
+    global_projection.distance = std::numeric_limits<double>::infinity();
+    bool global_projection_valid = false;
+    for (int segment = 0; segment < segment_count; ++segment) {
+      PathProjection candidate;
+      if (project_to_segment(poses, robot_x, robot_y, segment, candidate) &&
+        candidate.distance < global_projection.distance)
+      {
+        global_projection = candidate;
+        global_projection_valid = true;
       }
     }
-    if (global_min_dist <= bounded_relocalize_distance &&
-      global_min_dist + 0.5 * bounded_relocalize_distance < min_dist)
+    if (global_projection_valid &&
+      global_projection.distance <= bounded_relocalize_distance &&
+      global_projection.distance + 0.5 * bounded_relocalize_distance <
+      local_projection.distance)
     {
-      nearest_index = global_nearest_index;
+      projection = global_projection;
     }
   }
   return true;
@@ -171,57 +203,10 @@ double compute_max_path_curvature(
   return max_curvature;
 }
 
-double compute_lateral_error(
-  const std::vector<geometry_msgs::msg::PoseStamped> & poses,
-  double robot_x,
-  double robot_y,
-  int nearest_index)
-{
-  if (poses.size() < 2) {
-    return 0.0;
-  }
-
-  const int path_size = static_cast<int>(poses.size());
-  const int bounded_nearest = std::clamp(nearest_index, 0, path_size - 1);
-  int segment_start = 0;
-  int segment_end = 1;
-  if (bounded_nearest >= path_size - 1) {
-    segment_start = path_size - 2;
-    segment_end = path_size - 1;
-  } else if (bounded_nearest > 0) {
-    const double previous_distance = robot_to_segment_distance(
-      poses, robot_x, robot_y, bounded_nearest - 1, bounded_nearest);
-    const double next_distance = robot_to_segment_distance(
-      poses, robot_x, robot_y, bounded_nearest, bounded_nearest + 1);
-    if (previous_distance <= next_distance) {
-      segment_start = bounded_nearest - 1;
-      segment_end = bounded_nearest;
-    } else {
-      segment_start = bounded_nearest;
-      segment_end = bounded_nearest + 1;
-    }
-  }
-
-  const auto & start = poses[segment_start].pose.position;
-  const auto & end = poses[segment_end].pose.position;
-  const double segment_x = end.x - start.x;
-  const double segment_y = end.y - start.y;
-  const double segment_length = std::hypot(segment_x, segment_y);
-  if (segment_length < 1e-6) {
-    return 0.0;
-  }
-
-  const double robot_x_from_start = robot_x - start.x;
-  const double robot_y_from_start = robot_y - start.y;
-  return
-    (segment_x * robot_y_from_start - segment_y * robot_x_from_start) /
-    segment_length;
-}
-
 double compute_adaptive_look_ahead_distance(
   const std::vector<geometry_msgs::msg::PoseStamped> & poses,
   const std::vector<double> & curvatures,
-  int start_index,
+  const PathProjection & projection,
   double linear_speed,
   double base_ld,
   double min_ld,
@@ -237,13 +222,19 @@ double compute_adaptive_look_ahead_distance(
   }
 
   const int path_size = static_cast<int>(poses.size());
-  const int bounded_start = std::clamp(start_index, 0, path_size - 1);
+  const int bounded_start = std::clamp(
+    projection.segment_start_index, 0, std::max(0, path_size - 2));
+  const double bounded_fraction = std::clamp(projection.fraction, 0.0, 1.0);
   const double bounded_preview_distance = std::max(0.0, curvature_preview_distance);
   double distance = 0.0;
   double curvature = 0.0;
   for (int i = bounded_start; i < path_size - 1; ++i) {
-    distance += point_distance(
+    double segment_length = point_distance(
       poses[i].pose.position, poses[i + 1].pose.position);
+    if (i == bounded_start) {
+      segment_length *= 1.0 - bounded_fraction;
+    }
+    distance += segment_length;
     if (i < static_cast<int>(curvatures.size())) {
       curvature = std::max(curvature, curvatures[i]);
     }
@@ -260,7 +251,7 @@ double compute_adaptive_look_ahead_distance(
 
 bool find_look_ahead_point(
   const std::vector<geometry_msgs::msg::PoseStamped> & poses,
-  int nearest_index,
+  const PathProjection & projection,
   double look_ahead_dist,
   geometry_msgs::msg::PoseStamped & look_ahead_pose,
   int & upper_index)
@@ -270,45 +261,41 @@ bool find_look_ahead_point(
   }
 
   const int path_size = static_cast<int>(poses.size());
-  const int bounded_nearest = std::clamp(nearest_index, 0, path_size - 1);
+  if (path_size == 1) {
+    look_ahead_pose = poses.front();
+    upper_index = 0;
+    return true;
+  }
+  const int start_segment = std::clamp(
+    projection.segment_start_index, 0, path_size - 2);
+  const double start_fraction = std::clamp(projection.fraction, 0.0, 1.0);
   const double target_distance = std::max(0.0, look_ahead_dist);
-  if (bounded_nearest >= path_size - 1 || target_distance <= 1e-9) {
-    look_ahead_pose = poses[bounded_nearest];
-    upper_index = bounded_nearest;
+  if (target_distance <= 1e-9) {
+    look_ahead_pose = projection.pose;
+    upper_index = start_segment + 1;
     return true;
   }
 
   double distance = 0.0;
-  for (int i = bounded_nearest; i < path_size - 1; ++i) {
+  for (int i = start_segment; i < path_size - 1; ++i) {
     const double segment_length = point_distance(
       poses[i].pose.position, poses[i + 1].pose.position);
     if (segment_length <= 1e-9) {
       continue;
     }
-    if (distance + segment_length >= target_distance) {
+    const double segment_start_fraction = i == start_segment ? start_fraction : 0.0;
+    const double available_length = (1.0 - segment_start_fraction) * segment_length;
+    if (distance + available_length >= target_distance) {
       const double ratio = std::clamp(
-        (target_distance - distance) / segment_length, 0.0, 1.0);
-      look_ahead_pose = poses[i];
-      look_ahead_pose.pose.position.x += ratio *
-        (poses[i + 1].pose.position.x - poses[i].pose.position.x);
-      look_ahead_pose.pose.position.y += ratio *
-        (poses[i + 1].pose.position.y - poses[i].pose.position.y);
-      look_ahead_pose.pose.position.z += ratio *
-        (poses[i + 1].pose.position.z - poses[i].pose.position.z);
-
-      const double start_yaw = tf2::getYaw(poses[i].pose.orientation);
-      const double end_yaw = tf2::getYaw(poses[i + 1].pose.orientation);
-      const double yaw_delta = std::atan2(
-        std::sin(end_yaw - start_yaw), std::cos(end_yaw - start_yaw));
-      const double interpolated_yaw = start_yaw + ratio * yaw_delta;
-      look_ahead_pose.pose.orientation.x = 0.0;
-      look_ahead_pose.pose.orientation.y = 0.0;
-      look_ahead_pose.pose.orientation.z = std::sin(0.5 * interpolated_yaw);
-      look_ahead_pose.pose.orientation.w = std::cos(0.5 * interpolated_yaw);
+        segment_start_fraction +
+        (target_distance - distance) / segment_length,
+        segment_start_fraction,
+        1.0);
+      look_ahead_pose = interpolate_path_pose(poses[i], poses[i + 1], ratio);
       upper_index = i + 1;
       return true;
     }
-    distance += segment_length;
+    distance += available_length;
   }
   look_ahead_pose = poses.back();
   upper_index = path_size - 1;

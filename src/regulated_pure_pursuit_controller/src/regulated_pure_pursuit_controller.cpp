@@ -22,81 +22,25 @@ namespace regulated_pure_pursuit_controller
 namespace
 {
 
-double crossProduct(
-  const geometry_msgs::msg::Point & origin,
-  const geometry_msgs::msg::Point & first,
-  const geometry_msgs::msg::Point & second)
+geometry_msgs::msg::TransformStamped invertPlanarTransform(
+  const geometry_msgs::msg::TransformStamped & transform)
 {
-  return
-    (first.x - origin.x) * (second.y - origin.y) -
-    (first.y - origin.y) * (second.x - origin.x);
-}
+  geometry_msgs::msg::TransformStamped inverse;
+  inverse.header.stamp = transform.header.stamp;
+  inverse.header.frame_id = transform.child_frame_id;
+  inverse.child_frame_id = transform.header.frame_id;
 
-costmap_2d::Footprint makeWaffleFootprint(double padding)
-{
-  // Convex hull of the SDF base box and wheel collision geometry in base_footprint.
-  const costmap_2d::Footprint footprint = {
-    geometry_msgs::msg::Point().set__x(-0.1965).set__y(-0.1325),
-    geometry_msgs::msg::Point().set__x(-0.0330).set__y(-0.1530),
-    geometry_msgs::msg::Point().set__x(0.0330).set__y(-0.1530),
-    geometry_msgs::msg::Point().set__x(0.0685).set__y(-0.1325),
-    geometry_msgs::msg::Point().set__x(0.0685).set__y(0.1325),
-    geometry_msgs::msg::Point().set__x(0.0330).set__y(0.1530),
-    geometry_msgs::msg::Point().set__x(-0.0330).set__y(0.1530),
-    geometry_msgs::msg::Point().set__x(-0.1965).set__y(0.1325)};
-  if (padding <= 0.0) {
-    return footprint;
-  }
-
-  // Minkowski sum with a circumscribed regular polygon approximates round padding.
-  constexpr int padding_sides = 32;
-  const double angle_step = 2.0 * std::acos(-1.0) / padding_sides;
-  const double padding_radius = padding / std::cos(std::acos(-1.0) / padding_sides);
-  costmap_2d::Footprint candidates;
-  candidates.reserve(footprint.size() * padding_sides);
-  for (const auto & point : footprint) {
-    for (int side = 0; side < padding_sides; ++side) {
-      const double angle = side * angle_step;
-      geometry_msgs::msg::Point candidate;
-      candidate.x = point.x + padding_radius * std::cos(angle);
-      candidate.y = point.y + padding_radius * std::sin(angle);
-      candidates.push_back(candidate);
-    }
-  }
-
-  std::sort(
-    candidates.begin(), candidates.end(),
-    [](const auto & first, const auto & second) {
-      return first.x < second.x ||
-             (first.x == second.x && first.y < second.y);
-    });
-
-  costmap_2d::Footprint lower_hull;
-  for (const auto & point : candidates) {
-    while (lower_hull.size() >= 2 &&
-      crossProduct(
-        lower_hull[lower_hull.size() - 2], lower_hull.back(), point) <= 0.0)
-    {
-      lower_hull.pop_back();
-    }
-    lower_hull.push_back(point);
-  }
-
-  costmap_2d::Footprint upper_hull;
-  for (auto iterator = candidates.rbegin(); iterator != candidates.rend(); ++iterator) {
-    while (upper_hull.size() >= 2 &&
-      crossProduct(
-        upper_hull[upper_hull.size() - 2], upper_hull.back(), *iterator) <= 0.0)
-    {
-      upper_hull.pop_back();
-    }
-    upper_hull.push_back(*iterator);
-  }
-
-  lower_hull.pop_back();
-  upper_hull.pop_back();
-  lower_hull.insert(lower_hull.end(), upper_hull.begin(), upper_hull.end());
-  return lower_hull;
+  const double yaw = tf2::getYaw(transform.transform.rotation);
+  const double cos_yaw = std::cos(yaw);
+  const double sin_yaw = std::sin(yaw);
+  const double x = transform.transform.translation.x;
+  const double y = transform.transform.translation.y;
+  inverse.transform.translation.x = -cos_yaw * x - sin_yaw * y;
+  inverse.transform.translation.y = sin_yaw * x - cos_yaw * y;
+  inverse.transform.translation.z = -transform.transform.translation.z;
+  inverse.transform.rotation.z = -std::sin(0.5 * yaw);
+  inverse.transform.rotation.w = std::cos(0.5 * yaw);
+  return inverse;
 }
 
 }  // namespace
@@ -158,8 +102,8 @@ void RegulatedPurePursuitController::configure(
     name_ + ".path_collision_sample_step", 0.05);
   max_allowed_time_to_collision_up_to_carrot_ = node->declare_parameter<double>(
     name_ + ".max_allowed_time_to_collision_up_to_carrot", 1.0);
-  footprint_padding_ = node->declare_parameter<double>(
-    name_ + ".footprint_padding", 0.02);
+  transform_tolerance_ = node->declare_parameter<double>(
+    name_ + ".transform_tolerance", 0.5);
   collision_check_enabled_ = node->declare_parameter<bool>(
     name_ + ".collision_check_enabled", true);
 
@@ -196,13 +140,13 @@ void RegulatedPurePursuitController::configure(
   path_collision_sample_step_ = std::max(1e-3, path_collision_sample_step_);
   max_allowed_time_to_collision_up_to_carrot_ = std::max(
     0.0, max_allowed_time_to_collision_up_to_carrot_);
-  footprint_padding_ = std::max(0.0, footprint_padding_);
-  footprint_ = makeWaffleFootprint(footprint_padding_);
+  transform_tolerance_ = std::max(0.0, transform_tolerance_);
+  footprint_ = costmap_ros_->getRobotFootprint();
   footprint_radius_ = 0.0;
   for (const auto & point : footprint_) {
     footprint_radius_ = std::max(footprint_radius_, std::hypot(point.x, point.y));
   }
-  collision_checker_.setCostmap(costmap_);
+  collision_checker_.setCostmap(&costmap_snapshot_);
 
   RCLCPP_INFO(
     node->get_logger(),
@@ -244,7 +188,7 @@ void RegulatedPurePursuitController::setPlan(const nav_msgs::msg::Path & path)
   }
   plan_ = path;
   curvatures_ = compute_path_curvatures(plan_.poses);
-  last_near_point_index_ = 0;
+  last_projection_segment_index_ = 0;
   rotating_to_path_ = false;
   rotating_to_goal_heading_ = false;
 }
@@ -262,34 +206,33 @@ RegulatedPurePursuitController::computeVelocityCommands(
     throw controller::InvalidPath("RPP 没有可跟踪路径");
   }
 
-  geometry_msgs::msg::PoseStamped robot_in_plan;
-  if (!transformPose(pose, plan_.header.frame_id, robot_in_plan)) {
-    throw controller::ControllerTFError("无法把机器人位姿转换到路径坐标系");
+  // One map/footprint snapshot for ALL collision checks in this control cycle.
+  captureCostmapSnapshot();
+  TransformSnapshot transforms;
+  if (!captureTransformSnapshot(pose, transforms)) {
+    throw controller::ControllerTFError("无法获取控制周期的统一 TF 快照");
   }
+  const auto & robot_in_plan = transforms.robot_in_plan;
 
-  int nearest_index = last_near_point_index_;
-  if (!find_nearest_path_index(
+  PathProjection projection;
+  if (!find_nearest_path_projection(
       plan_.poses,
       robot_in_plan.pose.position.x,
       robot_in_plan.pose.position.y,
-      last_near_point_index_,
+      last_projection_segment_index_,
       std::max(2.0, 4.0 * base_lookahead_),
-      nearest_index,
+      projection,
       path_relocalize_distance_))
   {
-    throw controller::NoValidControl("无法找到机器人附近的路径点");
+    throw controller::NoValidControl("无法找到机器人在路径上的最近投影位置");
   }
-  last_near_point_index_ = nearest_index;
+  last_projection_segment_index_ = projection.segment_start_index;
 
-  const double lateral_error = compute_lateral_error(
-    plan_.poses,
-    robot_in_plan.pose.position.x,
-    robot_in_plan.pose.position.y,
-    last_near_point_index_);
+  const double lateral_error = projection.lateral_error;
   const double lookahead_distance = compute_adaptive_look_ahead_distance(
     plan_.poses,
     curvatures_,
-    last_near_point_index_,
+    projection,
     velocity.linear.x,
     base_lookahead_,
     min_lookahead_,
@@ -300,35 +243,29 @@ RegulatedPurePursuitController::computeVelocityCommands(
     lateral_error,
     lateral_error_lookahead_gain_);
   geometry_msgs::msg::PoseStamped lookahead_pose;
-  int lookahead_index = nearest_index;
+  int lookahead_index = projection.segment_start_index;
   if (!find_look_ahead_point(
-      plan_.poses, nearest_index, lookahead_distance,
+      plan_.poses, projection, lookahead_distance,
       lookahead_pose, lookahead_index))
   {
     throw controller::InvalidPath("无法计算路径前视点");
   }
   const double preview_max_curvature = compute_max_path_curvature(
-    curvatures_, nearest_index, lookahead_index);
+    curvatures_, projection.segment_start_index, lookahead_index);
   std::ostringstream debug_text;
   debug_text << std::fixed << std::setprecision(2)
              << "e_y=" << lateral_error << "m";
   debug_text_ = debug_text.str();
 
   geometry_msgs::msg::PoseStamped lookahead_in_base;
-  if (!transformPose(
-      lookahead_pose,
-      costmap_ros_->getBaseFrameID(),
-      lookahead_in_base))
+  if (!transformPlanPoseToBase(lookahead_pose, transforms, lookahead_in_base))
   {
     throw controller::ControllerTFError("无法把前视点转换到机器人坐标系");
   }
   publishLookaheadPoint(lookahead_pose);
 
   geometry_msgs::msg::PoseStamped goal_in_base;
-  if (!transformPose(
-      plan_.poses.back(),
-      costmap_ros_->getBaseFrameID(),
-      goal_in_base))
+  if (!transformPlanPoseToBase(plan_.poses.back(), transforms, goal_in_base))
   {
     throw controller::ControllerTFError("无法把终点姿态转换到机器人坐标系");
   }
@@ -378,10 +315,10 @@ RegulatedPurePursuitController::computeVelocityCommands(
     lookahead_in_base.pose.position.x,
     lookahead_in_base.pose.position.y);
   if (collision_check_enabled_) {
-    if (isPathBlockedAhead(nearest_index)) {
+    if (isPathBlockedAhead(projection, transforms.plan_to_costmap)) {
       throw controller::CollisionAhead("前方路径在 local_costmap 中被阻挡");
     }
-    if (isCollisionImminent(pose, command, carrot_distance)) {
+    if (isCollisionImminent(transforms.robot_in_costmap, command, carrot_distance)) {
       throw controller::CollisionAhead("预测轨迹在 local_costmap 中发生碰撞");
     }
   }
@@ -414,41 +351,134 @@ void RegulatedPurePursuitController::setSpeedLimit(
   }
 }
 
-bool RegulatedPurePursuitController::transformPose(
+void RegulatedPurePursuitController::captureCostmapSnapshot()
+{
+  costmap_ros_->getCostmapSnapshot(costmap_snapshot_, footprint_);
+  if (costmap_snapshot_.getSizeInCellsX() == 0 ||
+    costmap_snapshot_.getSizeInCellsY() == 0 || footprint_.size() < 3)
+  {
+    throw controller::NoValidControl("local costmap 地图或 footprint 快照无效");
+  }
+  // No live-map lock is held during geometry calculations or collision checks.
+  footprint_radius_ = 0.0;
+  for (const auto & p : footprint_) {
+    footprint_radius_ = std::max(footprint_radius_, std::hypot(p.x, p.y));
+  }
+}
+
+bool RegulatedPurePursuitController::captureTransformSnapshot(
+  const geometry_msgs::msg::PoseStamped & robot_pose,
+  TransformSnapshot & snapshot) const
+{
+  const auto node = node_.lock();
+  if (!node || !tf_buffer_ || !costmap_ros_) {
+    return false;
+  }
+
+  const std::string & plan_frame = plan_.header.frame_id;
+  const std::string & base_frame = costmap_ros_->getBaseFrameID();
+  const std::string & costmap_frame = costmap_ros_->getGlobalFrameID();
+  if (robot_pose.header.frame_id != costmap_frame) {
+    RCLCPP_ERROR(
+      node->get_logger(), "RPP 机器人位姿坐标系为 %s，期望 %s",
+      robot_pose.header.frame_id.c_str(), costmap_frame.c_str());
+    return false;
+  }
+
+  try {
+    if (plan_frame == costmap_frame) {
+      snapshot.stamp = robot_pose.header.stamp;
+      snapshot.plan_to_costmap.header.stamp = robot_pose.header.stamp;
+      snapshot.plan_to_costmap.header.frame_id = costmap_frame;
+      snapshot.plan_to_costmap.child_frame_id = plan_frame;
+      snapshot.plan_to_costmap.transform.rotation.w = 1.0;
+      snapshot.costmap_to_plan = snapshot.plan_to_costmap;
+    } else {
+      // Cache the latest localization transform once; all calculations below reuse it.
+      snapshot.plan_to_costmap = tf_buffer_->lookupTransform(
+        costmap_frame, plan_frame, tf2::TimePointZero);
+      snapshot.stamp = rclcpp::Time(
+        snapshot.plan_to_costmap.header.stamp,
+        node->get_clock()->get_clock_type());
+      const double transform_age = (node->now() - snapshot.stamp).seconds();
+      // AMCL intentionally future-dates map -> odom by its transform tolerance.
+      // Only reject a transform that is stale in the past.
+      if (transform_tolerance_ > 0.0 && transform_age > transform_tolerance_)
+      {
+        RCLCPP_ERROR_THROTTLE(
+          node->get_logger(), *node->get_clock(), 2000,
+          "RPP TF 快照已过期: age=%.3f s, tolerance=%.3f s",
+          transform_age, transform_tolerance_);
+        return false;
+      }
+      snapshot.costmap_to_plan = invertPlanarTransform(snapshot.plan_to_costmap);
+    }
+
+    snapshot.robot_in_costmap = robot_pose;
+    if (!transformPoseUsingSnapshot(
+        robot_pose, snapshot.costmap_to_plan, snapshot.robot_in_plan))
+    {
+      return false;
+    }
+
+    // Build costmap -> base from the fixed robot pose without another TF query.
+    const double robot_yaw = tf2::getYaw(robot_pose.pose.orientation);
+    const double cos_yaw = std::cos(robot_yaw);
+    const double sin_yaw = std::sin(robot_yaw);
+    const double robot_x = robot_pose.pose.position.x;
+    const double robot_y = robot_pose.pose.position.y;
+    snapshot.costmap_to_base.header.stamp = snapshot.stamp;
+    snapshot.costmap_to_base.header.frame_id = base_frame;
+    snapshot.costmap_to_base.child_frame_id = costmap_frame;
+    snapshot.costmap_to_base.transform.translation.x =
+      -cos_yaw * robot_x - sin_yaw * robot_y;
+    snapshot.costmap_to_base.transform.translation.y =
+      sin_yaw * robot_x - cos_yaw * robot_y;
+    snapshot.costmap_to_base.transform.translation.z =
+      -robot_pose.pose.position.z;
+    snapshot.costmap_to_base.transform.rotation.z = -std::sin(0.5 * robot_yaw);
+    snapshot.costmap_to_base.transform.rotation.w = std::cos(0.5 * robot_yaw);
+    return true;
+  } catch (const tf2::TransformException & ex) {
+    RCLCPP_ERROR(
+      node->get_logger(), "RPP 获取统一 TF 快照失败: %s", ex.what());
+    return false;
+  }
+}
+
+bool RegulatedPurePursuitController::transformPoseUsingSnapshot(
   const geometry_msgs::msg::PoseStamped & input,
-  const std::string & target_frame,
+  const geometry_msgs::msg::TransformStamped & transform,
   geometry_msgs::msg::PoseStamped & output) const
 {
   std::string source_frame = input.header.frame_id;
   if (source_frame.empty()) {
-    source_frame = plan_.header.frame_id;
+    source_frame = transform.child_frame_id;
   }
   if (source_frame.empty()) {
     return false;
   }
-  if (source_frame == target_frame) {
-    output = input;
-    output.header.frame_id = target_frame;
-    return true;
-  }
-
-  try {
-    const auto transform = tf_buffer_->lookupTransform(
-      target_frame, source_frame, tf2::TimePointZero);
-    auto stamped_input = input;
-    stamped_input.header.frame_id = source_frame;
-    tf2::doTransform(stamped_input, output, transform);
-    output.header.frame_id = target_frame;
-    return true;
-  } catch (const tf2::TransformException & ex) {
-    const auto node = node_.lock();
-    if (node) {
-      RCLCPP_ERROR(
-        node->get_logger(), "RPP 无法把位姿从 %s 转换到 %s: %s",
-        source_frame.c_str(), target_frame.c_str(), ex.what());
-    }
+  if (source_frame != transform.child_frame_id) {
     return false;
   }
+
+  auto stamped_input = input;
+  stamped_input.header.frame_id = source_frame;
+  stamped_input.header.stamp = transform.header.stamp;
+  tf2::doTransform(stamped_input, output, transform);
+  output.header.stamp = transform.header.stamp;
+  output.header.frame_id = transform.header.frame_id;
+  return true;
+}
+
+bool RegulatedPurePursuitController::transformPlanPoseToBase(
+  const geometry_msgs::msg::PoseStamped & input,
+  const TransformSnapshot & snapshot,
+  geometry_msgs::msg::PoseStamped & output) const
+{
+  geometry_msgs::msg::PoseStamped pose_in_costmap;
+  return transformPoseUsingSnapshot(input, snapshot.plan_to_costmap, pose_in_costmap) &&
+         transformPoseUsingSnapshot(pose_in_costmap, snapshot.costmap_to_base, output);
 }
 
 bool RegulatedPurePursuitController::shouldRotateToGoalHeading(
@@ -545,7 +575,6 @@ bool RegulatedPurePursuitController::isCollisionImminent(
   const geometry_msgs::msg::Twist & command,
   double carrot_distance) const
 {
-  std::unique_lock<std::recursive_mutex> lock(costmap_->getMutex());
   const double linear_velocity = command.linear.x;
   const double angular_velocity = command.angular.z;
   const double initial_yaw = tf2::getYaw(pose.pose.orientation);
@@ -564,7 +593,7 @@ bool RegulatedPurePursuitController::isCollisionImminent(
 
       unsigned int map_x = 0;
       unsigned int map_y = 0;
-      if (!costmap_->worldToMap(x, y, map_x, map_y)) {
+      if (!costmap_snapshot_.worldToMap(x, y, map_x, map_y)) {
         RCLCPP_ERROR(
           node->get_logger(),
           "预测碰撞[%s]: t=%.3fs, world=(%.3f, %.3f), 超出 local_costmap, "
@@ -574,7 +603,7 @@ bool RegulatedPurePursuitController::isCollisionImminent(
         return;
       }
 
-      const unsigned char center_cost = costmap_->getCost(map_x, map_y);
+      const unsigned char center_cost = costmap_snapshot_.getCost(map_x, map_y);
       RCLCPP_ERROR(
         node->get_logger(),
         "预测碰撞[%s]: t=%.3fs, world=(%.3f, %.3f), grid=(%u, %u), "
@@ -608,7 +637,7 @@ bool RegulatedPurePursuitController::isCollisionImminent(
     return false;
   }
 
-  const double resolution = costmap_->getResolution();
+  const double resolution = costmap_snapshot_.getResolution();
   const double maximum_footprint_speed =
     std::fabs(linear_velocity) + std::fabs(angular_velocity) * footprint_radius_;
   const double time_step = std::clamp(
@@ -636,16 +665,20 @@ bool RegulatedPurePursuitController::isCollisionImminent(
   return false;
 }
 
-bool RegulatedPurePursuitController::isPathBlockedAhead(int nearest_index) const
+bool RegulatedPurePursuitController::isPathBlockedAhead(
+  const PathProjection & projection,
+  const geometry_msgs::msg::TransformStamped & plan_to_costmap) const
 {
   if (path_collision_check_distance_ <= 0.0 || plan_.poses.size() < 2) {
     return false;
   }
 
   const int path_size = static_cast<int>(plan_.poses.size());
-  const int start_index = std::clamp(nearest_index, 0, path_size - 1);
+  const int start_segment = std::clamp(
+    projection.segment_start_index, 0, path_size - 2);
+  const double start_fraction = std::clamp(projection.fraction, 0.0, 1.0);
   double checked_distance = 0.0;
-  for (int index = start_index; index + 1 < path_size; ++index) {
+  for (int index = start_segment; index + 1 < path_size; ++index) {
     const auto & start = plan_.poses[index];
     const auto & end = plan_.poses[index + 1];
     const double dx = end.pose.position.x - start.pose.position.x;
@@ -655,20 +688,24 @@ bool RegulatedPurePursuitController::isPathBlockedAhead(int nearest_index) const
       continue;
     }
 
+    const double segment_start_fraction = index == start_segment ? start_fraction : 0.0;
+    const double available_length = (1.0 - segment_start_fraction) * segment_length;
+    if (available_length <= 1e-9) {
+      continue;
+    }
     const double remaining_distance = path_collision_check_distance_ - checked_distance;
-    const double distance_on_segment = std::min(segment_length, remaining_distance);
+    const double distance_on_segment = std::min(available_length, remaining_distance);
     const int sample_count = std::max(
       1, static_cast<int>(std::ceil(distance_on_segment / path_collision_sample_step_)));
     for (int sample_index = 1; sample_index <= sample_count; ++sample_index) {
       const double sample_distance = std::min(
         sample_index * path_collision_sample_step_, distance_on_segment);
-      const double fraction = sample_distance / segment_length;
-      geometry_msgs::msg::PoseStamped sample = start;
-      sample.pose.position.x += fraction * dx;
-      sample.pose.position.y += fraction * dy;
+      const double fraction = segment_start_fraction + sample_distance / segment_length;
+      const geometry_msgs::msg::PoseStamped sample =
+        interpolate_path_pose(start, end, fraction);
 
       geometry_msgs::msg::PoseStamped sample_in_costmap;
-      if (!transformPose(sample, costmap_ros_->getGlobalFrameID(), sample_in_costmap)) {
+      if (!transformPoseUsingSnapshot(sample, plan_to_costmap, sample_in_costmap)) {
         return true;
       }
 
@@ -685,7 +722,7 @@ bool RegulatedPurePursuitController::isPathBlockedAhead(int nearest_index) const
           unsigned int map_x = 0;
           unsigned int map_y = 0;
           const double path_distance = checked_distance + sample_distance;
-          if (costmap_->worldToMap(
+          if (costmap_snapshot_.worldToMap(
               sample_in_costmap.pose.position.x,
               sample_in_costmap.pose.position.y,
               map_x,
@@ -699,7 +736,7 @@ bool RegulatedPurePursuitController::isPathBlockedAhead(int nearest_index) const
               sample_in_costmap.pose.position.x,
               sample_in_costmap.pose.position.y,
               map_x, map_y, yaw,
-              static_cast<unsigned int>(costmap_->getCost(map_x, map_y)),
+              static_cast<unsigned int>(costmap_snapshot_.getCost(map_x, map_y)),
               footprint_cost);
           } else {
             RCLCPP_ERROR(
@@ -716,7 +753,7 @@ bool RegulatedPurePursuitController::isPathBlockedAhead(int nearest_index) const
       }
     }
 
-    checked_distance += segment_length;
+    checked_distance += distance_on_segment;
     if (checked_distance >= path_collision_check_distance_ - 1e-9) {
       break;
     }
